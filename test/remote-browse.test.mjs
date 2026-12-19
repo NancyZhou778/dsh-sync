@@ -132,7 +132,7 @@ test('planRemotePull: 技能跨机允许，settings/plugins 跨机阻止', async
     assert.equal(planSkill.plan[0].isMine, false)
 
     // settings.yaml 跨机 → 警告但允许
-    const planSettings = await I.planRemotePull('git', r2.eff, { repoDir: r2.repoDir, state: r2.state, roots: r2.roots }, ['backup/r1-mac/settings/settings.yaml'])
+    const planSettings = await I.planRemotePull('git', r2.eff, { repoDir: r2.repoDir, state: r2.state, roots: r2.roots }, ['backup/r1-mac/settings/cordis.patch.yml'])
     assert.equal(planSettings.plan.length, 1)
     assert.equal(planSettings.plan[0].action, 'apply', 'settings 跨机 → 警告但允许')
     assert.equal(planSettings.plan[0].category, 'settings')
@@ -147,7 +147,7 @@ test('planRemotePull: 技能跨机允许，settings/plugins 跨机阻止', async
     assert.ok(planPlugins.plan[0].warn, '有警告文案')
 
     // 本机自己的 settings → 允许（恢复语义）
-    const planOwn = await I.planRemotePull('git', r2.eff, { repoDir: r2.repoDir, state: r2.state, roots: r2.roots }, ['backup/r2-linux/settings/settings.yaml'])
+    const planOwn = await I.planRemotePull('git', r2.eff, { repoDir: r2.repoDir, state: r2.state, roots: r2.roots }, ['backup/r2-linux/settings/cordis.patch.yml'])
     assert.equal(planOwn.plan.length, 1)
     assert.equal(planOwn.plan[0].action, 'apply', '本机自己的 backup → 允许')
     assert.equal(planOwn.plan[0].isMine, true)

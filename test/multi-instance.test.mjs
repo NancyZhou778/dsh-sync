@@ -156,10 +156,10 @@ test('backup 策略三副本：settings 各机独立上云，互不覆盖，live
     for (const r of [r1, r2]) await driveSync(r)
     for (const r of [r1, r2]) await driveSync(r)
     // 各机的 settings 落各自 backup 命名空间
-    assert.equal(await hubHead(hub, `backup/r1/settings/settings.yaml`, r1.repoDir).then(s => s.trim()), `owner: r1`)
-    assert.equal(await hubHead(hub, `backup/r2/settings/settings.yaml`, r1.repoDir).then(s => s.trim()), `owner: r2`)
+    assert.equal(await hubHead(hub, `backup/r1/settings/cordis.patch.yml`, r1.repoDir).then(s => s.trim()), `owner: r1`)
+    assert.equal(await hubHead(hub, `backup/r2/settings/cordis.patch.yml`, r1.repoDir).then(s => s.trim()), `owner: r2`)
     // 共享路径不存在（backup 策略不写共享树）
-    assert.equal(await hubHead(hub, 'settings/settings.yaml', r1.repoDir), null, 'shared settings path untouched')
+    assert.equal(await hubHead(hub, 'settings/cordis.patch.yml', r1.repoDir), null, 'shared settings path untouched')
     // 双方 live 都还是自己的配置（没有被对端整文件替换）
     assert.equal(read(join(r1.live, '.dsh', 'settings.yaml')), 'owner: r1\n')
     assert.equal(read(join(r2.live, '.dsh', 'settings.yaml')), 'owner: r2\n')

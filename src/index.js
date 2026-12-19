@@ -204,6 +204,7 @@ const DEFAULT_SYNC_SETTINGS = {
   syncSessions: false,
   syncSettings: true,
   syncPlugins: true,
+  syncVoice: true,
   // 每组独立策略：'backup' 各机云上独立备份（写 backup/<instanceId>/，本地永不被
   // 覆盖）| 'union' 并集同步（新增都收、逐文件三方、双方改动交 AI）| 'remote'
   // 覆盖·远端为准（本地只读镜像，远端删本地也删）| 'local' 覆盖·本地为准（远端只是回显）
@@ -211,6 +212,7 @@ const DEFAULT_SYNC_SETTINGS = {
   sessionsStrategy: 'backup',
   settingsStrategy: 'backup',
   pluginsStrategy: 'backup',
+  voiceStrategy: 'union',
   snapshotSkills: false,      // 快照是否包含技能（体积大，默认只含 设置+插件清单）
   snapshotAuto: true,         // 每天首个同步自动打一份本地快照（auto-<日期>）
   snapshotLocalKeep: 30,      // 本地快照滚动保留份数（勾了云端的随时可从云端恢复）
@@ -250,10 +252,12 @@ function syncSettingsSchema(S) {
     syncSessions: S.boolean(),
     syncSettings: S.boolean(),
     syncPlugins: S.boolean(),
+    syncVoice: S.boolean(),
     skillsStrategy: S.string(),
     sessionsStrategy: S.string(),
     settingsStrategy: S.string(),
     pluginsStrategy: S.string(),
+    voiceStrategy: S.string(),
     snapshotSkills: S.boolean(),
     snapshotAuto: S.boolean(),
     snapshotLocalKeep: S.number(),
@@ -602,11 +606,39 @@ async function jsonOrNull(r) {
 async function providerRepoInfo(provider, token) {
   const { kind, owner, repo } = provider
   if (kind === 'github') {
-    const r = await fetch('https://api.github.com/repos/' + owner + '/' + repo, {
-      headers: { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-sync', 'X-GitHub-Api-Version': '2022-11-28' },
-    })
-    const json = await jsonOrNull(r)
-    return { ok: r.ok, status: r.status, privateFlag: json && json.private === true, defaultBranch: json && json.default_branch, json }
+    const url = 'https://api.github.com/repos/' + owner + '/' + repo
+    const headers = { Authorization: 'Bearer ' + token, Accept: 'application/vnd.github+json', 'User-Agent': 'dsh-sync', 'X-GitHub-Api-Version': '2022-11-28' }
+    try {
+      const r = await fetch(url, { headers, signal: AbortSignal.timeout(8000) })
+      const json = await jsonOrNull(r)
+      return { ok: r.ok, status: r.status, privateFlag: json && json.private === true, defaultBranch: json && json.default_branch, json }
+    } catch (fetchErr) {
+      // DeepSeek Harness 的宿主 fetch 不一定继承系统代理；在 macOS 上直接连
+      // api.github.com 可能超时。用系统 curl + 已配的 GitHub-only git 代理
+      // 重试一次（仍不把令牌放进命令行参数）。
+      let proxy = ''
+      for (const k of ['HTTPS_PROXY', 'https_proxy', 'ALL_PROXY', 'all_proxy']) { if (process.env[k]) { proxy = process.env[k]; break } }
+      if (!proxy) {
+        try {
+          proxy = await new Promise((resolve, reject) => execFile('git', ['config', '--global', '--get', 'http.https://github.com.proxy'], { timeout: 5000, encoding: 'utf8' }, (err, stdout) => err ? reject(err) : resolve(String(stdout || '').trim())))
+        } catch {}
+      }
+      const os = require('node:os')
+      const dir = await fsP.mkdtemp(join(os.tmpdir(), 'dsh-sync-gh-'))
+      const cfg = join(dir, 'curl.cfg')
+      const esc = (v) => String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, '')
+      const cfgLines = ['silent', 'show-error', 'max-time = 25', 'header = "Authorization: Bearer ' + esc(token) + '"', 'header = "Accept: application/vnd.github+json"', 'header = "User-Agent: dsh-sync"', 'header = "X-GitHub-Api-Version: 2022-11-28"', 'url = "' + esc(url) + '"']
+      if (proxy) cfgLines.push('proxy = "' + esc(proxy) + '"')
+      try {
+        await fsP.writeFile(cfg, cfgLines.join('\n') + '\n', { mode: 0o600 })
+        const out = await new Promise((resolve, reject) => execFile('curl', ['--config', cfg, '-w', '\n%{http_code}'], { timeout: 35000, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => err ? reject(new Error(String(stderr || err.message).trim())) : resolve(String(stdout))))
+        const cut = out.lastIndexOf('\n')
+        const status = Number(out.slice(cut + 1).trim())
+        let json = null
+        try { json = JSON.parse(out.slice(0, cut)) } catch {}
+        return { ok: status >= 200 && status < 300, status, privateFlag: json && json.private === true, defaultBranch: json && json.default_branch, json }
+      } finally { await fsP.rm(dir, { recursive: true, force: true }).catch(() => {}) }
+    }
   }
   if (kind === 'gitee') {
     const r = await fetch('https://gitee.com/api/v5/repos/' + owner + '/' + repo + '?access_token=' + encodeURIComponent(token))
@@ -739,6 +771,12 @@ async function mergePullRequest(provider, token, owner, repo, number, method) {
 //    is on. Built fresh each cycle from the effective settings. `roots` is
 //    injectable so tests never touch the real $HOME.
 
+function dshProfileDir() {
+  if (process.env.DSH_PROFILE_DIR) return resolve(process.env.DSH_PROFILE_DIR)
+  const p = String(process.env.DSH_PROFILE || 'desktop').split(/[\\/]/).filter(Boolean).pop() || 'desktop'
+  return join(dshHome(), 'profiles', p)
+}
+
 function defaultRoots() {
   const home = homedir()
   const dh = dshHome()
@@ -749,8 +787,9 @@ function defaultRoots() {
     // 无点目录 ~/agents/skills：部分 agent 工具的技能根（目录不存在时静默跳过）
     homeAgentsSkills: join(home, 'agents', 'skills'),
     sessions: join(dh, 'sessions'),
-    settingsFile: join(dh, 'settings.yaml'),
+    settingsFile: join(dshProfileDir(), 'cordis.patch.yml'),
     profiles: join(dh, 'profiles'),
+    voiceDir: join(dh, 'guizang-design'),
   }
 }
 
@@ -761,6 +800,7 @@ function syncSpec(eff, roots = defaultRoots(), instanceId = 'instance') {
   const sessionsStrategy = STRATEGY_VALUES.includes(eff.sessionsStrategy) ? eff.sessionsStrategy : 'backup'
   const settingsStrategy = STRATEGY_VALUES.includes(eff.settingsStrategy) ? eff.settingsStrategy : 'backup'
   const pluginsStrategy = STRATEGY_VALUES.includes(eff.pluginsStrategy) ? eff.pluginsStrategy : 'backup'
+  const voiceStrategy = STRATEGY_VALUES.includes(eff.voiceStrategy) ? eff.voiceStrategy : 'union'
   if (eff.syncSkills) groups.push({
     name: 'skills', strategy: skillsStrategy,
     sources: [
@@ -780,7 +820,14 @@ function syncSpec(eff, roots = defaultRoots(), instanceId = 'instance') {
   if (eff.syncSettings) groups.push({
     name: 'settings', strategy: settingsStrategy,
     // 整文件同步、不脱敏——前提是私仓校验通过
-    sources: [{ from: roots.settingsFile, to: settingsStrategy === 'backup' ? backup('settings/settings.yaml') : 'settings/settings.yaml', file: true }],
+    sources: [{ from: roots.settingsFile, to: settingsStrategy === 'backup' ? backup('settings/cordis.patch.yml') : 'settings/cordis.patch.yml', file: true }],
+  })
+  if (eff.syncVoice && roots.voiceDir) groups.push({
+    name: 'voice', strategy: voiceStrategy,
+    sources: [
+      { from: join(roots.voiceDir, 'voice.md'), to: voiceStrategy === 'backup' ? backup('voice/voice.md') : 'voice/voice.md', file: true },
+      { from: join(roots.voiceDir, 'voice-corpus.md'), to: voiceStrategy === 'backup' ? backup('voice/voice-corpus.md') : 'voice/voice-corpus.md', file: true },
+    ],
   })
   if (eff.syncPlugins) groups.push({
     name: 'plugins', strategy: pluginsStrategy,
@@ -788,7 +835,7 @@ function syncSpec(eff, roots = defaultRoots(), instanceId = 'instance') {
       from: roots.profiles, to: pluginsStrategy === 'backup' ? backup('plugins') : 'plugins',
       // 只存声明：package.json / patch / 锁文件。node_modules 按机重装，
       // .dsh-market 是市场缓存，cordis.yml 是 loader 产物（可重建）
-      includeFiles: new Set(['package.json', 'cordis.patch.yml', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']),
+      includeFiles: new Set(['package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml']),
       excludeDirs: new Set(['node_modules', '.dsh-market']),
       excludeNames: new Set(['cordis.yml']),
     }],
@@ -936,11 +983,11 @@ async function runPush(binary, eff, { repoDir, instanceId, state, logger, roots,
     // pull 时把对端机器的配置整份换掉（实测打挂过对端 LLM 供应商配置）。保留远端
     // 版本，差异留给 AI 智能对齐做逐键合并。
     let remoteSettings = null
-    try { remoteSettings = await gitShowBuf(binary, 'FETCH_HEAD:settings/settings.yaml', repoDir) } catch { remoteSettings = null }
+    try { remoteSettings = await gitShowBuf(binary, 'FETCH_HEAD:settings/cordis.patch.yml', repoDir) } catch { remoteSettings = null }
     if (remoteSettings !== null) {
-      const shadowSettings = await fsP.readFile(join(repoDir, 'settings', 'settings.yaml')).catch(() => null)
+      const shadowSettings = await fsP.readFile(join(repoDir, 'settings', 'cordis.patch.yml')).catch(() => null)
       if (!shadowSettings || Buffer.compare(shadowSettings, remoteSettings) !== 0) {
-        await atomicWriteFile(join(repoDir, 'settings', 'settings.yaml'), remoteSettings)
+        await atomicWriteFile(join(repoDir, 'settings', 'cordis.patch.yml'), remoteSettings)
         settingsPreserved = true
       }
     }
@@ -980,7 +1027,30 @@ async function runPush(binary, eff, { repoDir, instanceId, state, logger, roots,
   try {
     const parsed = parseRepoUrl(eff.repoUrl)
     if (!parsed) {
-      // 无 PR REST 面的远端（GitHub/GitLab/本地测试/自建 git）：只推分支；
+      // GitHub is not in dsh-sync's REST PR providers. The sync branch was already
+      // pushed above, so advanced the default branch with a plain fast-forward git
+      // push; no REST call and no token in config are needed. If branch protection
+      // rejects it, leave the sync branch in place for a manual merge.
+      const github = detectRepoProvider(eff.repoUrl).kind === 'github'
+      if (github) {
+        try {
+          await gitExec(binary, ['push', remote, `HEAD:${eff.branch}`], repoDir, authEnv)
+        } catch (e) {
+          state.lastPushedBranch = branch
+          return { pushed: true, prSkipped: true, branch, settingsPreserved,
+            reason: 'sync 分支已推送，但 GitHub 主线快进失败（可能受分支保护或规则限制）：' + (e && e.message ? e.message : String(e)) }
+        }
+        await gitExec(binary, ['fetch', remote, eff.branch], repoDir, authEnv).catch(() => {})
+        await gitExec(binary, ['checkout', eff.branch], repoDir).catch(() => {})
+        await gitExec(binary, ['reset', '--hard', 'FETCH_HEAD'], repoDir).catch(() => {})
+        state.lastSyncedCommit = await gitCurrentCommit(binary, repoDir)
+        await gitExec(binary, ['push', remote, '--delete', branch], repoDir, authEnv).catch(() => {})
+        state.lastPushedBranch = null
+        state.lastPrNumber = null
+        advancedToMain = true
+        return { pushed: true, merged: true, via: 'github-direct', branch, settingsPreserved }
+      }
+      // 其它无 PR REST 面的远端（本地测试/自建 git）：只推分支；
       // PR 创建/合并跳过。推进影子基线到 main，作为下一轮 pull 的基线。
       await gitExec(binary, ['fetch', remote, eff.branch], repoDir, authEnv).catch(() => {})
       await gitExec(binary, ['checkout', eff.branch], repoDir).catch(() => {})
@@ -1362,12 +1432,12 @@ async function reconcileRemote(binary, eff, { repoDir, state, logger, roots }) {
 
 /** 快照镜像 spec：快照范围与同步开关解耦（快照=机器状态备份，同步=跨机收敛）：
  *  固定拍 设置+插件清单，skills 按 snapshotSkills 勾选，sessions 永远排除（体积
- *  大头）。快照固定用共享规范布局（settings/settings.yaml 等），与各组当前策略
+ *  大头）。快照固定用共享规范布局（settings/cordis.patch.yml 等），与各组当前策略
  *  无关——恢复时按同样布局写回。 */
 function snapshotMirrorSpec(eff, roots, instanceId, name) {
   const shared = {
-    syncSkills: true, syncSessions: false, syncSettings: true, syncPlugins: true,
-    skillsStrategy: 'union', sessionsStrategy: 'union', settingsStrategy: 'union', pluginsStrategy: 'union',
+    syncSkills: true, syncSessions: false, syncSettings: true, syncPlugins: true, syncVoice: true,
+    skillsStrategy: 'union', sessionsStrategy: 'union', settingsStrategy: 'union', pluginsStrategy: 'union', voiceStrategy: 'union',
   }
   return syncSpec(shared, roots, instanceId)
     .filter(g => g.name !== 'sessions' && (g.name !== 'skills' || eff.snapshotSkills === true))
@@ -1484,6 +1554,7 @@ function backupLayoutSpec(eff, roots, instanceId) {
     sessionsStrategy: 'backup',
     settingsStrategy: 'backup',
     pluginsStrategy: 'backup',
+    voiceStrategy: 'backup',
   }, roots, instanceId)
 }
 
@@ -1575,14 +1646,14 @@ async function fetchSnapshotFromProtocol(proto, { instanceId, snapName }, destDi
 const BROWSE_REF = 'refs/dshsync/browse'
 
 /** Logical (shared-layout) spec: all four groups on, union strategy, so
- *  destinations are skills/dsh, settings/settings.yaml etc. — no backup/<id>/
+ *  destinations are skills/dsh, settings/cordis.patch.yml etc. — no backup/<id>/
  *  prefix. Maps remote backup paths back to live absolute paths regardless
  *  of this machine's current sync switches/strategies. */
 function logicalSpec(eff, roots) {
   return syncSpec({
     ...eff,
-    syncSkills: true, syncSessions: true, syncSettings: true, syncPlugins: true,
-    skillsStrategy: 'union', sessionsStrategy: 'union', settingsStrategy: 'union', pluginsStrategy: 'union',
+    syncSkills: true, syncSessions: true, syncSettings: true, syncPlugins: true, syncVoice: true,
+    skillsStrategy: 'union', sessionsStrategy: 'union', settingsStrategy: 'union', pluginsStrategy: 'union', voiceStrategy: 'union',
   }, roots, '__logical__')
 }
 
@@ -1957,7 +2028,7 @@ const ALIGN_PROMPT_ZH = [
   '  - 会话：{{sessions}}',
   '  - 设置文件：{{settingsFile}}',
   '  - 插件清单：{{profiles}}',
-  '- 影子路径 → live 路径映射：`skills/dsh/**` → 技能（dsh）根；`skills/agents/**` → 技能（agents）根；`skills/agents-home/**` → 技能（agents-home）根；`skills/.skill-lock.json` → agents 根下 `.skill-lock.json`；`sessions/**` → 会话根；`settings/settings.yaml` → 设置文件；`plugins/**` → 插件清单根。',
+  '- 影子路径 → live 路径映射：`skills/dsh/**` → 技能（dsh）根；`skills/agents/**` → 技能（agents）根；`skills/agents-home/**` → 技能（agents-home）根；`skills/.skill-lock.json` → agents 根下 `.skill-lock.json`；`sessions/**` → 会话根；`settings/cordis.patch.yml` → 设置文件；`plugins/**` → 插件清单根。',
   '- 备份目录：{{backupDir}}（改动前把 live 原文件按影子相对路径复制进去）',
   '',
   '## 待合并文件（两边都改过，共 {{fileCount}} 个）',
@@ -2661,12 +2732,13 @@ module.exports = {
               autoSync: eff.autoSync, syncOnStartup: eff.syncOnStartup,
               intervalMinutes: eff.intervalMinutes, conflictMode: eff.conflictMode,
               syncSkills: eff.syncSkills, syncSessions: eff.syncSessions,
-              syncSettings: eff.syncSettings, syncPlugins: eff.syncPlugins,
+              syncSettings: eff.syncSettings, syncPlugins: eff.syncPlugins, syncVoice: eff.syncVoice,
               strategies: {
                 skills: STRATEGY_VALUES.includes(eff.skillsStrategy) ? eff.skillsStrategy : 'union',
                 sessions: STRATEGY_VALUES.includes(eff.sessionsStrategy) ? eff.sessionsStrategy : 'backup',
                 settings: STRATEGY_VALUES.includes(eff.settingsStrategy) ? eff.settingsStrategy : 'backup',
                 plugins: STRATEGY_VALUES.includes(eff.pluginsStrategy) ? eff.pluginsStrategy : 'backup',
+                voice: STRATEGY_VALUES.includes(eff.voiceStrategy) ? eff.voiceStrategy : 'union',
               },
               snapshot: { skills: eff.snapshotSkills === true, auto: eff.snapshotAuto !== false, localKeep: eff.snapshotLocalKeep || 30 },
               hasToken: typeof token === 'string' && token !== '',
@@ -2745,7 +2817,7 @@ module.exports = {
               else if (body[key] === null) cleared.push(key)
               else if (body[key] !== undefined) ignored.push(key)
             }
-            for (const key of ['skillsStrategy', 'sessionsStrategy', 'settingsStrategy', 'pluginsStrategy']) {
+            for (const key of ['skillsStrategy', 'sessionsStrategy', 'settingsStrategy', 'pluginsStrategy', 'voiceStrategy']) {
               if (STRATEGY_VALUES.includes(body[key])) patch[key] = body[key]
               else if (body[key] !== undefined) ignored.push(key)
             }
@@ -2755,7 +2827,7 @@ module.exports = {
             }
             if (typeof body.snapshotLocalKeep === 'number' && body.snapshotLocalKeep >= 1) patch.snapshotLocalKeep = Math.floor(body.snapshotLocalKeep)
             else if (body.snapshotLocalKeep !== undefined) ignored.push('snapshotLocalKeep')
-            for (const key of ['autoSync', 'syncOnStartup', 'syncSkills', 'syncSessions', 'syncSettings', 'syncPlugins', 'gitEnabled', 'webdavEnabled', 'localEnabled']) {
+            for (const key of ['autoSync', 'syncOnStartup', 'syncSkills', 'syncSessions', 'syncSettings', 'syncPlugins', 'syncVoice', 'gitEnabled', 'webdavEnabled', 'localEnabled']) {
               if (typeof body[key] === 'boolean') patch[key] = body[key]
               else if (body[key] !== undefined) ignored.push(key)
             }
@@ -2802,9 +2874,14 @@ module.exports = {
             // persist 字段回给客户端，UI 据此提示「已保存到本地」而不是假装成功。
             let hostOk = null
             let hostError = null
+            // 访问令牌只留在本机自持的 0600 settings.json；不写进 profile 的
+            // cordis.patch.yml，避免备份 profile 时把密钥一起带出去。
+            const hostPatch = { ...patch }
+            delete hostPatch.token
+            delete hostPatch.webdavPassword
             if (ctx.settings && typeof ctx.settings.update === 'function') {
               try {
-                if (Object.keys(patch).length > 0) await ctx.settings.update(SYNC_SETTINGS_NS, { sync: patch })
+                if (Object.keys(hostPatch).length > 0) await ctx.settings.update(SYNC_SETTINGS_NS, { sync: hostPatch })
                 for (const key of cleared) {
                   if (typeof ctx.settings.mutate === 'function') await ctx.settings.mutate(SYNC_SETTINGS_NS, [{ op: 'unset', path: ['sync', key] }])
                 }

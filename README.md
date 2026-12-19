@@ -7,6 +7,8 @@
 
 ![多机同步：仓库配置、同步开关与冲突处理](https://cdn.jsdelivr.net/gh/weibaohui/dsh-sync@main/docs/demo.gif)
 
+> **NancyZhou778 私人 fork**：基于 0.4.12 `564b12d`，适配 DSH 0.3.0-rc.4：profile `cordis.patch.yml`、voice 语气档案组、GitHub 直接主线快进。改动/验证见 [docs/fork-dsh-0.3-voice.md](docs/fork-dsh-0.3-voice.md)。上游说明未整体重写。
+
 ## 核心功能
 
 - **多协议备份，一个协议一个页签一个开关**：

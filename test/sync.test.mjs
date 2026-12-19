@@ -146,24 +146,24 @@ test('mirrorLiveToShadow + resolveLivePath round-trip', async () => {
   await I.mirrorLiveToShadow(spec, shadow)
   assert.equal(fs.readFileSync(join(shadow, 'skills', 'dsh', 'foo', 'SKILL.md'), 'utf8'), '# foo')
   assert.equal(fs.readFileSync(join(shadow, 'skills', 'agents-home', 'bar', 'SKILL.md'), 'utf8'), '# bar')
-  assert.equal(fs.readFileSync(join(shadow, 'settings', 'settings.yaml'), 'utf8'), 'k: v')
+  assert.equal(fs.readFileSync(join(shadow, 'settings', 'cordis.patch.yml'), 'utf8'), 'k: v')
   // backup 策略：写入 backup/<instanceId>/ 前缀，strategyForPath 可查
   const bspec = I.syncSpec({ syncSkills: true, syncSessions: false, syncSettings: true, syncPlugins: false, settingsStrategy: 'backup', skillsStrategy: 'backup' }, roots, 'inst-9')
   assert.equal(bspec[0].strategy, 'backup')
-  assert.equal(bspec[1].sources[0].to, 'backup/inst-9/settings/settings.yaml')
+  assert.equal(bspec[1].sources[0].to, 'backup/inst-9/settings/cordis.patch.yml')
   assert.equal(I.strategyForPath(bspec, 'backup/inst-9/skills/dsh/foo/SKILL.md'), 'backup')
   assert.equal(I.strategyForPath(bspec, 'backup/inst-9/skills/agents-home/bar/SKILL.md'), 'backup')
   assert.equal(I.strategyForPath(spec, 'skills/dsh/foo/SKILL.md'), 'union')
   assert.equal(I.strategyForPath(spec, 'outside/path'), undefined)
   const bshadow = join(tmp, 'bshadow')
   await I.mirrorLiveToShadow(bspec, bshadow)
-  assert.equal(fs.readFileSync(join(bshadow, 'backup', 'inst-9', 'settings', 'settings.yaml'), 'utf8'), 'k: v')
+  assert.equal(fs.readFileSync(join(bshadow, 'backup', 'inst-9', 'settings', 'cordis.patch.yml'), 'utf8'), 'k: v')
   assert.equal(fs.readFileSync(join(bshadow, 'backup', 'inst-9', 'skills', 'agents-home', 'bar', 'SKILL.md'), 'utf8'), '# bar')
   // reverse-resolve（agents-home 与 agents 互不串扰）
   assert.equal(I.resolveLivePath(spec, 'skills/dsh/foo/SKILL.md'), join(live, 'skills', 'foo', 'SKILL.md'))
   assert.equal(I.resolveLivePath(spec, 'skills/agents-home/bar/SKILL.md'), join(live, 'agents-home', 'bar', 'SKILL.md'))
   assert.equal(I.resolveLivePath(spec, 'skills/agents/whatever'), join(live, 'nope-agents', 'whatever'))
-  assert.equal(I.resolveLivePath(spec, 'settings/settings.yaml'), join(live, 'settings.yaml'))
+  assert.equal(I.resolveLivePath(spec, 'settings/cordis.patch.yml'), join(live, 'settings.yaml'))
   assert.equal(I.resolveLivePath(spec, 'unknown/path'), undefined)
 })
 
@@ -270,7 +270,7 @@ test('runPush: mirrors live → branch → PR → merge (mocked REST)', async ()
     const homeBlob = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:skills/agents-home/baz/SKILL.md`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.ok(homeBlob.includes('# baz'), '~/agents/skills content committed under skills/agents-home')
     // settings.yaml mirrored too
-    const stBlob = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:settings/settings.yaml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
+    const stBlob = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:settings/cordis.patch.yml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.equal(stBlob, 'provider: zhanlu\n')
     // after merge the shadow advanced onto main; lastSyncedCommit recorded
     assert.ok(state.lastSyncedCommit, 'lastSyncedCommit recorded after merge')
@@ -325,7 +325,7 @@ test('reconcileRemote: pulls remote-only adds into live, never overwrites local 
     await fsp.mkdir(join(peer, 'skills', 'dsh', 'bar'), { recursive: true })
     await fsp.mkdir(join(peer, 'settings'), { recursive: true })
     await fsp.writeFile(join(peer, 'skills', 'dsh', 'bar', 'SKILL.md'), '# bar from peer')
-    await fsp.writeFile(join(peer, 'settings', 'settings.yaml'), 'provider: peer-version\npeerKey: v2\n')
+    await fsp.writeFile(join(peer, 'settings', 'cordis.patch.yml'), 'provider: peer-version\npeerKey: v2\n')
     await gitNoUser(['add', '-A'], peer)
     await gitNoUser(['commit', '-m', 'peer adds'], peer)
     await sh(['push', bareRepo, 'main'], peer)
@@ -336,7 +336,7 @@ test('reconcileRemote: pulls remote-only adds into live, never overwrites local 
     assert.ok(rec.applied.some(p => p === 'skills/dsh/bar/SKILL.md'), 'remote-only add applied: ' + JSON.stringify(rec.applied))
     assert.equal(fs.readFileSync(join(live, '.dsh', 'skills', 'bar', 'SKILL.md'), 'utf8'), '# bar from peer')
     // settings changed on both sides → reported, live NOT overwritten
-    assert.ok(rec.bothModified.some(f => f.shadowPath === 'settings/settings.yaml'), 'both-modified reported')
+    assert.ok(rec.bothModified.some(f => f.shadowPath === 'settings/cordis.patch.yml'), 'both-modified reported')
     assert.equal(fs.readFileSync(join(live, '.dsh', 'settings.yaml'), 'utf8'), 'provider: local-only\n', 'local edit untouched')
     // 4. subsequent push must keep the peer's new file (no flap deletion)
     const push = await I.runPush('git', eff, { repoDir, instanceId: state.instanceId, state, logger: { warn: () => {} }, roots })
@@ -388,17 +388,17 @@ test('runPush preserve: both-modified files keep the remote version on the branc
     const peer = join(tmp, 'peer')
     await sh(['clone', bareRepo, peer])
     await fsp.mkdir(join(peer, 'settings'), { recursive: true })
-    await fsp.writeFile(join(peer, 'settings', 'settings.yaml'), 'provider: peer-edit\n')
+    await fsp.writeFile(join(peer, 'settings', 'cordis.patch.yml'), 'provider: peer-edit\n')
     await gitNoUser(['add', '-A'], peer)
     await gitNoUser(['commit', '-m', 'peer edits settings'], peer)
     await sh(['push', bareRepo, 'main'], peer)
     // local edits settings too → bothModified; push WITH preserve
     const push = await I.runPush('git', eff, {
       repoDir, instanceId: state.instanceId, state, logger: { warn: () => {} }, roots,
-      preserve: ['settings/settings.yaml'],
+      preserve: ['settings/cordis.patch.yml'],
     })
     assert.equal(push.pushed, true)
-    const onBranch = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:settings/settings.yaml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
+    const onBranch = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:settings/cordis.patch.yml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.equal(onBranch, 'provider: peer-edit\n', 'remote version stays on the push branch (no silent clobber)')
     const skill = await new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:skills/dsh/foo/SKILL.md`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.ok(skill.includes('# foo local'), 'uncontested local edits still push')
@@ -422,7 +422,7 @@ test('runPush first join: remote-only files kept, differing settings.yaml protec
   await fsp.mkdir(join(peer, 'settings'), { recursive: true })
   await fsp.writeFile(join(peer, '.gitattributes'), '*.jsonl merge=union\n')
   await fsp.writeFile(join(peer, 'skills', 'dsh', 'bar', 'SKILL.md'), '# bar only on peer')
-  await fsp.writeFile(join(peer, 'settings', 'settings.yaml'), 'provider: peer-provider\npeerKey: 1\n')
+  await fsp.writeFile(join(peer, 'settings', 'cordis.patch.yml'), 'provider: peer-provider\npeerKey: 1\n')
   await gitNoUser(['add', '-A'], peer)
   await gitNoUser(['commit', '-m', 'peer seeds'], peer)
   await sh(['push', bareRepo, 'main'], peer)
@@ -448,7 +448,7 @@ test('runPush first join: remote-only files kept, differing settings.yaml protec
     const show = (path) => new Promise((res, rej) => execFile('git', ['show', `${state.lastPushedBranch}:${path}`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.ok((await show('skills/dsh/bar/SKILL.md')).includes('# bar only on peer'), 'peer-only skill survives first join (union)')
     assert.ok((await show('skills/dsh/foo/SKILL.md')).includes('# foo only local'), 'local skill pushed')
-    assert.equal(await show('settings/settings.yaml'), 'provider: peer-provider\npeerKey: 1\n', 'remote settings.yaml wins on join (no clobber)')
+    assert.equal(await show('settings/cordis.patch.yml'), 'provider: peer-provider\npeerKey: 1\n', 'remote settings.yaml wins on join (no clobber)')
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {})
   }
@@ -753,7 +753,7 @@ test('snapshotMirrorSpec + sanitizeSnapshotName', () => {
   const names = spec.map(g => g.name).sort().join(',')
   assert.equal(names, 'plugins,settings', 'sessions excluded, skills excluded by default')
   const settingsSrc = spec.find(g => g.name === 'settings').sources[0]
-  assert.equal(settingsSrc.to, 'snapshots/auto-2026-09-09/settings/settings.yaml', 'snapshots/<name>/ prefix')
+  assert.equal(settingsSrc.to, 'snapshots/auto-2026-09-09/settings/cordis.patch.yml', 'snapshots/<name>/ prefix')
   const withSkills = I.snapshotMirrorSpec({ syncSkills: true, syncSessions: true, syncSettings: true, syncPlugins: true, snapshotSkills: true }, roots, 'inst-1', 'x')
   assert.ok(withSkills.some(g => g.name === 'skills'), 'skills included when opted in')
   assert.ok(!withSkills.some(g => g.name === 'sessions'), 'sessions always excluded')
@@ -779,7 +779,7 @@ test('promoteSnapshotToCloud: bare remote gets snapshot tree on pushed branch', 
   const repoDir = join(tmp, 'repo')
   const srcDir = join(tmp, 'snap', 'manual-v1')
   await fsp.mkdir(join(srcDir, 'settings'), { recursive: true })
-  await fsp.writeFile(join(srcDir, 'settings', 'settings.yaml'), 'provider: snap\n')
+  await fsp.writeFile(join(srcDir, 'settings', 'cordis.patch.yml'), 'provider: snap\n')
   const eff = { repoUrl: bareRepo, branch: 'main', gitBinary: 'git', token: '' }
   const state = { instanceId: 'testhost-snap' }
   try {
@@ -787,7 +787,7 @@ test('promoteSnapshotToCloud: bare remote gets snapshot tree on pushed branch', 
     const r = await I.promoteSnapshotToCloud('git', eff, { repoDir, instanceId: state.instanceId, state, logger: { warn: () => {} } }, 'manual-v1', srcDir)
     assert.equal(r.promoted, true)
     assert.equal(r.prSkipped, true, 'non-GitCode remote pushes branch directly')
-    const blob = await new Promise((res, rej) => execFile('git', ['show', `${r.branch}:backup/testhost-snap/snapshots/manual-v1/settings/settings.yaml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
+    const blob = await new Promise((res, rej) => execFile('git', ['show', `${r.branch}:backup/testhost-snap/snapshots/manual-v1/settings/cordis.patch.yml`], { cwd: repoDir }, (e, o) => e ? rej(e) : res(String(o))))
     assert.equal(blob, 'provider: snap\n', 'snapshot content landed under backup/<id>/snapshots/<name>/')
   } finally {
     await fsp.rm(tmp, { recursive: true, force: true }).catch(() => {})

@@ -283,12 +283,12 @@ test('webdav downloadTreeInto restores a full tree', async () => {
     const tmp = await mkdtemp()
     const c = W.createWebdavClient({ url: srv.url, basePath: 'dav' })
     const snap = join(tmp, 'snap')
-    await write(join(snap, 'settings', 'settings.yaml'), 'k: v\n')
+    await write(join(snap, 'settings', 'cordis.patch.yml'), 'k: v\n')
     await write(join(snap, 'skills', 'dsh', 'x', 'SKILL.md'), '# x')
     await c.uploadDirTree(snap, 'backup/i1/snapshots/snap-a')
     const dest = join(tmp, 'restored')
     await c.downloadTreeInto('backup/i1/snapshots/snap-a', dest)
-    assert.equal(fs.readFileSync(join(dest, 'settings', 'settings.yaml'), 'utf8'), 'k: v\n')
+    assert.equal(fs.readFileSync(join(dest, 'settings', 'cordis.patch.yml'), 'utf8'), 'k: v\n')
     assert.equal(fs.readFileSync(join(dest, 'skills', 'dsh', 'x', 'SKILL.md'), 'utf8'), '# x')
     await assert.rejects(c.downloadTreeInto('backup/i1/snapshots/missing', join(tmp, 'nope')), /not found/)
   } finally { await srv.close() }
@@ -366,7 +366,7 @@ test('stageBackupTree mirrors enabled groups into the git backup layout', async 
   assert.equal(root, join(tmp, 'staging', 'backup', 'inst-7'))
   assert.equal(fs.readFileSync(join(root, 'skills', 'dsh', 'foo', 'SKILL.md'), 'utf8'), '# foo')
   assert.equal(fs.readFileSync(join(root, 'skills', 'agents-home', 'bar', 'SKILL.md'), 'utf8'), '# bar')
-  assert.equal(fs.readFileSync(join(root, 'settings', 'settings.yaml'), 'utf8'), 'k: v\n')
+  assert.equal(fs.readFileSync(join(root, 'settings', 'cordis.patch.yml'), 'utf8'), 'k: v\n')
   const bspec = I.backupLayoutSpec(eff, roots, 'inst-7')
   assert.equal(I.strategyForPath(bspec, 'backup/inst-7/skills/dsh/foo/SKILL.md'), 'backup')
 })
@@ -379,7 +379,7 @@ test('uploadBackupToOne: webdav increments via manifest, local swaps atomically'
     const tmp = await mkdtemp()
     const stage = join(tmp, 'stage')
     await write(join(stage, 'skills', 'dsh', 'foo', 'SKILL.md'), '# foo')
-    await write(join(stage, 'settings', 'settings.yaml'), 'k: v\n')
+    await write(join(stage, 'settings', 'cordis.patch.yml'), 'k: v\n')
     const syncDir = join(tmp, 'syncdir')
     const wproto = { kind: 'webdav', url: srv.url, username: '', password: '', basePath: 'sync' }
     const r1 = await I.uploadBackupToOne(wproto, stage, { instanceId: 'inst-9', syncDir })
@@ -432,7 +432,7 @@ test('runBackupUpload: single protocol failure does not affect the other', async
     const out2 = await I.runBackupUpload(effOk, { instanceId: 'inst-3', syncDir: join(tmp, 'sd2'), roots })
     assert.equal(out2.webdav.ok, true)
     assert.equal(out2.local.ok, true)
-    assert.ok(fs.existsSync(join(tmp, 'lt2', 'backup', 'inst-3', 'settings', 'settings.yaml')))
+    assert.ok(fs.existsSync(join(tmp, 'lt2', 'backup', 'inst-3', 'settings', 'cordis.patch.yml')))
   } finally { await srv.close() }
 })
 
@@ -443,7 +443,7 @@ test('snapshot promote + fetch roundtrip via webdav and local', async () => {
   try {
     const tmp = await mkdtemp()
     const snap = join(tmp, 'snap-a')
-    await write(join(snap, 'settings', 'settings.yaml'), 'owner: me\n')
+    await write(join(snap, 'settings', 'cordis.patch.yml'), 'owner: me\n')
     await write(join(snap, 'skills', 'dsh', 'x', 'SKILL.md'), '# x')
     const wproto = { kind: 'webdav', url: srv.url, username: '', password: '', basePath: 'sync' }
     const lproto = { kind: 'local', dir: join(tmp, 'lt') }
@@ -451,7 +451,7 @@ test('snapshot promote + fetch roundtrip via webdav and local', async () => {
     assert.equal(pw.ok, true)
     assert.equal(pw.uploaded, 2)
     await I.promoteSnapshotToProtocol(lproto, snap, { instanceId: 'inst-5', snapName: 'snap-a' })
-    assert.ok(fs.existsSync(join(tmp, 'lt', 'backup', 'inst-5', 'snapshots', 'snap-a', 'settings', 'settings.yaml')))
+    assert.ok(fs.existsSync(join(tmp, 'lt', 'backup', 'inst-5', 'snapshots', 'snap-a', 'settings', 'cordis.patch.yml')))
     // 从 webdav 下载
     const dest1 = join(tmp, 'd1')
     await I.fetchSnapshotFromProtocol(wproto, { instanceId: 'inst-5', snapName: 'snap-a' }, dest1)
@@ -459,7 +459,7 @@ test('snapshot promote + fetch roundtrip via webdav and local', async () => {
     // 从 local 下载
     const dest2 = join(tmp, 'd2')
     await I.fetchSnapshotFromProtocol(lproto, { instanceId: 'inst-5', snapName: 'snap-a' }, dest2)
-    assert.equal(fs.readFileSync(join(dest2, 'settings', 'settings.yaml'), 'utf8'), 'owner: me\n')
+    assert.equal(fs.readFileSync(join(dest2, 'settings', 'cordis.patch.yml'), 'utf8'), 'owner: me\n')
     // 没有的快照 → 抛错（供调用方继续回退）
     await assert.rejects(I.fetchSnapshotFromProtocol(wproto, { instanceId: 'inst-5', snapName: 'nope' }, join(tmp, 'd3')), /not found/)
   } finally { await srv.close() }
@@ -531,7 +531,10 @@ test('PUT settings: protocol fields whitelisted, webdavPassword never echoed', a
   assert.equal(put.json.settings.gitEnabled, false)
   // 空串密码不覆盖已存值
   const put2 = await h.call('PUT', '/dsh-sync/api/settings', { webdavPassword: '' })
-  assert.equal(h.doc.sync.webdavPassword, 'sekret')
+  // 令牌/密码只落本机自持 settings.json；宿主 profile patch 不再拿明文。
+  assert.equal(h.doc.sync.webdavPassword, undefined, 'webdavPassword stays out of host patch')
+  const stAfter = await h.call('GET', '/dsh-sync/api/status')
+  assert.equal(stAfter.json.protocols.webdav.hasPassword, true, 'password still stored privately')
   // null 显式清除
   await h.call('PUT', '/dsh-sync/api/settings', { webdavPassword: null })
   assert.equal(h.doc.sync.webdavPassword, undefined)
@@ -555,7 +558,7 @@ test('status reflects protocol state; sync without any protocol is refused', asy
   assert.ok(/未启用任何/.test(sync.json.error))
   // 只配了 webdav（无 git）→ sync 不再因缺 git 仓库而被拒（仓库不可达记为该协议备份失败）
   // staging 里放一个 settings 文件，确保确有内容要上传（空树会零请求"成功"）
-  await write(join(ISO_HOME, 'settings.yaml'), 'k: v\n')
+  await write(join(ISO_HOME, 'profiles', 'desktop', 'cordis.patch.yml'), 'k: v\n')
   const h2 = makeHarness({ webdavEnabled: true, webdavUrl: (await mkDeadUrl()) + '/dav', gitEnabled: false, autoSync: false, syncSkills: false })
   const sync2 = await h2.call('POST', '/dsh-sync/api/sync', {})
   assert.equal(sync2.status, 200, JSON.stringify(sync2.json && sync2.json.error))

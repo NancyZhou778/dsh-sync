@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
       toggleSessions: '会话 sessions',
       toggleSettings: '设置 settings',
       togglePlugins: '插件 plugins',
+      toggleVoice: '语气档案 voice',
       groupHint: '勾选要同步的类别，再为每类选策略',
       strategyBackup: '备份 · 各机独立',
       strategyUnion: '并集 · 冲突交 AI',
@@ -276,6 +277,7 @@ window.__ModuleLoader__.load({
       toggleSessions: 'Sessions',
       toggleSettings: 'Settings',
       togglePlugins: 'Plugins',
+      toggleVoice: 'Voice profile',
       groupHint: 'Toggle a category, then pick its strategy',
       strategyBackup: 'Backup · per-machine',
       strategyUnion: 'Union · AI resolves',
@@ -812,8 +814,8 @@ window.__ModuleLoader__.load({
       const [autoSync, setAutoSync] = useState(true)
       const [syncOnStartup, setSyncOnStartup] = useState(false)
       const [conflictMode, setConflictMode] = useState('ai')
-      const [g, setG] = useState({ skills: true, sessions: false, settings: true, plugins: true })
-      const [gs, setGs] = useState({ skills: 'union', sessions: 'backup', settings: 'backup', plugins: 'backup' })
+      const [g, setG] = useState({ skills: true, sessions: false, settings: true, plugins: true, voice: true })
+      const [gs, setGs] = useState({ skills: 'union', sessions: 'backup', settings: 'backup', plugins: 'backup', voice: 'union' })
       const [snapCfg, setSnapCfg] = useState({ auto: true, skills: false, localKeep: 30 })
       const [snapList, setSnapList] = useState(null)
       const [snapName, setSnapName] = useState('')
@@ -855,7 +857,7 @@ window.__ModuleLoader__.load({
           setAutoSync(d.autoSync !== false)
           setSyncOnStartup(!!d.syncOnStartup)
           setConflictMode(d.conflictMode || 'ai')
-          setG({ skills: d.syncSkills !== false, sessions: !!d.syncSessions, settings: d.syncSettings !== false, plugins: d.syncPlugins !== false })
+          setG({ skills: d.syncSkills !== false, sessions: !!d.syncSessions, settings: d.syncSettings !== false, plugins: d.syncPlugins !== false, voice: d.syncVoice !== false })
           if (d.strategies) setGs(d.strategies)
           if (d.snapshot) setSnapCfg(d.snapshot)
           const pr = d.protocols || {}
@@ -952,8 +954,8 @@ window.__ModuleLoader__.load({
       const doSave = async () => {
         const patch = {
           repoUrl, branch, intervalMinutes, autoSync, syncOnStartup, conflictMode,
-          syncSkills: g.skills, syncSessions: g.sessions, syncSettings: g.settings, syncPlugins: g.plugins,
-          skillsStrategy: gs.skills, sessionsStrategy: gs.sessions, settingsStrategy: gs.settings, pluginsStrategy: gs.plugins,
+          syncSkills: g.skills, syncSessions: g.sessions, syncSettings: g.settings, syncPlugins: g.plugins, syncVoice: g.voice,
+          skillsStrategy: gs.skills, sessionsStrategy: gs.sessions, settingsStrategy: gs.settings, pluginsStrategy: gs.plugins, voiceStrategy: gs.voice,
           snapshotAuto: snapCfg.auto, snapshotSkills: snapCfg.skills, snapshotLocalKeep: snapCfg.localKeep,
           gitEnabled: gitOn,
           webdavEnabled: wdvOn, webdavUrl: wdv.url, webdavUsername: wdv.username, webdavDir: wdv.dir,
@@ -1119,7 +1121,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'sk-dir', style: { margin: '4px 0' } }, t('groupHint')),
             h('div', { className: 'sk-toggles' },
               groupCard('skills', t('toggleSkills')), groupCard('sessions', t('toggleSessions')),
-              groupCard('settings', t('toggleSettings')), groupCard('plugins', t('togglePlugins'))),
+              groupCard('settings', t('toggleSettings')), groupCard('plugins', t('togglePlugins')), groupCard('voice', t('toggleVoice'))),
             h('div', { className: 'sk-dir' }, t('strategyHint'))),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, color: 'var(--dsw-alias-label-secondary)', fontSize: 13 } },

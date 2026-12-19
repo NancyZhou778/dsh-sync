@@ -42,7 +42,7 @@ const setFetchHead = (cwd, sha) => fsp.writeFile(join(cwd, '.git', 'FETCH_HEAD')
 
 /**
  * 仓库形态（复刻真机）：
- *   I1  共同祖先：sessions/a.log = remote-v1、settings/settings.yaml = s0
+ *   I1  共同祖先：sessions/a.log = remote-v1、settings/cordis.patch.yml = s0
  *   D   被丢弃的旧 tip（从 I1 分出，改过 sessions/a.log）——不是 C1 的祖先
  *   C1  现在的远端 main：不动 sessions/a.log，改 settings.yaml、加 plugins/p.json
  *   O   无关历史（orphan root）：与 C1 无共同祖先
@@ -53,13 +53,13 @@ async function mkScenario() {
   await fsp.mkdir(repo, { recursive: true })
   await sh(['init', '-q', '-b', 'main'], repo)
   await w(repo, 'sessions/a.log', 'remote-v1\n')
-  await w(repo, 'settings/settings.yaml', 's0\n')
+  await w(repo, 'settings/cordis.patch.yml', 's0\n')
   const I1 = await commit(repo, 'I1')
   await sh(['checkout', '-q', '-b', 'side', I1], repo)
   await w(repo, 'sessions/a.log', 'dead-v1\n')
   const D = await commit(repo, 'D')
   await sh(['checkout', '-q', 'main'], repo)
-  await w(repo, 'settings/settings.yaml', 's1\n')
+  await w(repo, 'settings/cordis.patch.yml', 's1\n')
   await w(repo, 'plugins/p.json', '{}\n')
   const C1 = await commit(repo, 'C1')
   await sh(['checkout', '-q', '--orphan', 'orphan'], repo)
@@ -84,7 +84,7 @@ test('revalidatePendingBoth：失效基线下的挂账被销账/修正，会话�
   const state = {
     pendingBoth: {
       'sessions/a.log': s.D,          // 远端在共同祖先之后没动过它 → 销账（真机 sessions 卡死形态）
-      'settings/settings.yaml': s.D,  // 远端确实改过 → 记账基线修正到共同祖先，冲突判定保留
+      'settings/cordis.patch.yml': s.D,  // 远端确实改过 → 记账基线修正到共同祖先，冲突判定保留
       'plugins/p.json': s.I1,         // 记账基线仍可达（正常挂账）→ 原样保留
       'skills/gone.md': s.O,          // 无共同祖先 → 销账
     },
@@ -92,7 +92,7 @@ test('revalidatePendingBoth：失效基线下的挂账被销账/修正，会话�
   const r = await I.revalidatePendingBoth('git', s.repo, state, silent)
   assert.deepEqual([...r.cleared].sort(), ['sessions/a.log', 'skills/gone.md'])
   assert.equal(state.pendingBoth['sessions/a.log'], undefined)
-  assert.equal(state.pendingBoth['settings/settings.yaml'], s.I1)
+  assert.equal(state.pendingBoth['settings/cordis.patch.yml'], s.I1)
   assert.equal(state.pendingBoth['plugins/p.json'], s.I1)
 })
 

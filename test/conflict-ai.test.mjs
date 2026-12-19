@@ -299,7 +299,7 @@ test('conflictMode=manual refuses every AI-run endpoint with 403', async () => {
     assert.match(String(r1.body), /manual/)
     const r2 = await post(route, '/dsh-sync/api/align/run', {})
     assert.equal(r2.statusCode, 403)
-    const r3 = await post(route, '/dsh-sync/api/remote/align', { paths: ['settings/settings.yaml'] })
+    const r3 = await post(route, '/dsh-sync/api/remote/align', { paths: ['settings/cordis.patch.yml'] })
     assert.equal(r3.statusCode, 403)
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
