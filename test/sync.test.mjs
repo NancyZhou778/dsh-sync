@@ -125,6 +125,32 @@ test('copyTree honors includeFiles, excludeDirs, excludeNames, followSymlinks', 
   assert.ok(!fs.existsSync(join(target, 'web', 'node_modules')), 'node_modules excluded')
 })
 
+test('copyTree follows symlinked skill directories and guards cycles', async (t) => {
+  const tmp = await mkdtemp()
+  const realSkill = join(tmp, 'shared-skill')
+  await fsp.mkdir(realSkill, { recursive: true })
+  await fsp.writeFile(join(realSkill, 'SKILL.md'), '# shared skill')
+  const live = join(tmp, 'live')
+  await fsp.mkdir(live, { recursive: true })
+  try {
+    await fsp.symlink(realSkill, join(live, 'shared-skill'), 'dir')
+  } catch (e) {
+    t.skip('symlink unsupported: ' + e.message)
+    return
+  }
+  const target = join(tmp, 'shadow')
+  await I.copyTree(live, target, { followSymlinks: true })
+  assert.equal(await fsp.readFile(join(target, 'shared-skill', 'SKILL.md'), 'utf8'), '# shared skill')
+  const targetNoFollow = join(tmp, 'shadow-no-follow')
+  await I.copyTree(live, targetNoFollow, {})
+  assert.equal(fs.existsSync(join(targetNoFollow, 'shared-skill', 'SKILL.md')), false)
+  // cyclic symlink -> must not recurse forever
+  await fsp.symlink(live, join(live, 'loop'), 'dir')
+  const targetLoop = join(tmp, 'shadow-loop')
+  await I.copyTree(live, targetLoop, { followSymlinks: true })
+  assert.equal(await fsp.readFile(join(targetLoop, 'shared-skill', 'SKILL.md'), 'utf8'), '# shared skill')
+})
+
 test('mirrorLiveToShadow + resolveLivePath round-trip', async () => {
   const tmp = await mkdtemp()
   const live = join(tmp, 'live')

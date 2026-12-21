@@ -857,21 +857,31 @@ function strategyForPath(spec, shadowRel) {
 
 async function copyTree(from, to, opts) {
   const { includeFiles, excludeDirs, excludeNames, followSymlinks } = opts || {}
+  // Symlink dirs (e.g. shared skill folders) cannot rely on the link target on another Mac.
+  // Guard recursion with the real-path ancestor stack so a cyclic symlink cannot loop forever.
+  let realFrom = ''
+  try { realFrom = await fsP.realpath(from) } catch {}
+  const ancestors = (opts && opts._ancestors) || []
+  if (realFrom && ancestors.includes(realFrom)) return
+  const nextAncestors = realFrom ? [...ancestors, realFrom] : ancestors
   await fsP.mkdir(to, { recursive: true })
   let entries
   try { entries = await fsP.readdir(from, { withFileTypes: true }) } catch { return }
   for (const ent of entries) {
     if (ent.name === '.git') continue
-    if (ent.isDirectory()) {
+    const full = join(from, ent.name)
+    let st = ent
+    if (ent.isSymbolicLink() && followSymlinks) {
+      try { st = await fsP.stat(full) } catch { continue }
+    }
+    if (st.isDirectory()) {
       if (excludeDirs && excludeDirs.has(ent.name)) continue
-      await copyTree(join(from, ent.name), join(to, ent.name), opts)
+      await copyTree(full, join(to, ent.name), { ...opts, _ancestors: nextAncestors })
     } else {
       if (excludeNames && excludeNames.has(ent.name)) continue
       if (includeFiles && !includeFiles.has(ent.name)) continue
-      let stat
-      try { stat = followSymlinks ? await fsP.stat(join(from, ent.name)) : ent } catch { continue }
-      if (!stat || !stat.isFile()) continue
-      try { await fsP.copyFile(join(from, ent.name), join(to, ent.name)) } catch {}
+      if (!st.isFile()) continue
+      try { await fsP.copyFile(full, join(to, ent.name)) } catch {}
     }
   }
 }
