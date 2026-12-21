@@ -138,13 +138,15 @@ test('parseSettingsFile: 空文件/损坏文件不会抛错', () => {
   assert.deepEqual(I.parseSettingsFile('{"sync":{"repoUrl":"r"}}'), { repoUrl: 'r' })
 })
 
-test('pickFileSettingsLayer: 宿主文档晚于文件时让位，否则文件层生效', () => {
+test('pickFileSettingsLayer: 宿主文档晚于文件时普通项让位，凭据仍保留', () => {
   const file = { repoUrl: 'r', intervalMinutes: 7 }
   assert.deepEqual(I.pickFileSettingsLayer(file, 0, 0), {})            // 文件未落盘
   assert.deepEqual(I.pickFileSettingsLayer({}, 1000, 0), {})           // 空文件层
   assert.deepEqual(I.pickFileSettingsLayer(file, 1000, 0), file)       // 无宿主写入 → 文件优先（重启恢复的关键）
   assert.deepEqual(I.pickFileSettingsLayer(file, 1000, 900), file)     // 宿主写入更早 → 文件仍优先
-  assert.deepEqual(I.pickFileSettingsLayer(file, 1000, 1200), {})      // 宿主设置页刚写过 → 文档优先
+  const withSecret = { ...file, token: 'tok', webdavPassword: 'pw' }
+  assert.deepEqual(I.pickFileSettingsLayer(withSecret, 1000, 1200), { token: 'tok', webdavPassword: 'pw' })
+  // 宿主设置页刚写过 → 文档优先；但宿主文档从不存凭据，重启后必须继续从文件层带回 token
 })
 
 // ── 2. Config 契约（原 bug 的根因面）────────────────────────────────────

@@ -165,7 +165,17 @@ function parseClearedKeys(raw) {
 // cordis.patch.yml mtime 更晚），说明宿主通道确实生效且更新，则让位给宿主文档。
 function pickFileSettingsLayer(fileSettings, fileMtime, hostWriteAt) {
   if (!fileMtime || !fileSettings || Object.keys(fileSettings).length === 0) return {}
-  if (hostWriteAt && hostWriteAt > fileMtime) return {}
+  if (hostWriteAt && hostWriteAt > fileMtime) {
+    // 宿主文档从不保存两枚凭据（PUT 路径会从 hostPatch 删掉 token/webdavPassword）。
+    // 宿主写回晚于 settings.json 时，若整层让位，重启后虽然地址还在，但 token 会丢。
+    // 因此让位时也必须继续从自持文件带回凭据；显式清除会先删 fileSettings 的键，
+    // 再以 cleared 墓碑压回默认值，所以不会把已清除的 token 复活。
+    const secrets = {}
+    for (const key of ['token', 'webdavPassword']) {
+      if (typeof fileSettings[key] === 'string' && fileSettings[key] !== '') secrets[key] = fileSettings[key]
+    }
+    return secrets
+  }
   return fileSettings
 }
 
