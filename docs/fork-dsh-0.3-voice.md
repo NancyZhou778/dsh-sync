@@ -45,4 +45,14 @@
 - 仅按 DSH 0.3.0-rc.4 的 profile 路径适配并实测；更老或未来版本未验证。
 - 上游 README/多数文案和部分注释仍写旧的 settings.yaml / 四组说法，未全量重写。
 - `schemastery` 在临时本地 link 安装里缺失会打印 fallback 警告；真实 profile 安装时需确认依赖可用。
-- 尚未部署到真实 desktop profile，也尚未替换旧 extras-sync；mnemon-sync 保持不动。
+- 2026-12-21 已部署到真实 desktop profile 并替换旧 extras-sync；mnemon-sync 保持不动。
+
+## 2026-12-21 部署与验收
+
+- Fork 已推到 <https://github.com/NancyZhou778/dsh-sync> 的 `main`。最终代码提交：`9b28042528fa`（copyTree 跟随 symlink 技能目录）、`2c75691c4c42`（宿主文档晚于 settings.json 时仍保留 token / WebDAV 密码）；MacBook 的 desktop profile 以 link: 安装本目录。
+- 回归：全量测试 101/101 pass；settings-persist 8/8。新增 symlink 回归用例：真实目录 + symlink，follow=true 应复制、follow=false 不复制、循环 symlink 应终止。
+- 真实 profile 第一次 Git push 后 main 是 `6907cff657cd4e47b943c39d3757dbd36cdefb20`（2026-12-21T06:05:37Z）。树顶层 `.gitattributes` / `backup` / `skills` / `voice`，266 entries；skills/agents 24 个技能目录、176 个 blobs（补上了 19 个符号链接技能）；voice/voice.md 14362 B、voice/voice-corpus.md 78560 B 与本地 sha256 一致。
+- 实配：GitHub；branch main；冲突处理 manual（不用 AI 自动合并）；skills union、voice union；settings backup、plugins backup（各机独立）；sessions 关闭；autoSync=true / 30 分钟；syncOnStartup=false。token 只在 `~/.dsh/dsh-sync/settings.json`（0600），不含在 host 的 cordis.patch.yml。
+- 安全扫描：GitHub API tree + 浅 clone 未见 .env / credentials / sync-git.json / settings.json / sessions / attachments；token 值 0 命中，github_pat_ / ghp_ / PRIVATE KEY 0 命中。
+- 旧 extras-sync 本地文件夹已改名 extras-sync-retired-20261221（历史留档），仓库默认分支改为 main；旧 extras-sync 分支保留为历史，不再写入。
+- 未做：Mac mini 端安装/接续这个 fork；下一步见 04「Mac mini 接续（未做）」。
